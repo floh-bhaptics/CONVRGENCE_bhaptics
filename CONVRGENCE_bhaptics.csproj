@@ -27,6 +27,14 @@
       <HintPath>Bhaptics.Tact.dll</HintPath>
       <Private>True</Private>
     </Reference>
+    <Reference Include="Il2CppInterop.Runtime">
+      <HintPath>F:\SteamLibrary\steamapps\common\CONVRGENCE\MelonLoader\net6\Il2CppInterop.Runtime.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="Il2Cppmscorlib">
+      <HintPath>F:\SteamLibrary\steamapps\common\CONVRGENCE\MelonLoader\Il2CppAssemblies\Il2Cppmscorlib.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
     <Reference Include="MelonLoader">
       <HintPath>F:\SteamLibrary\steamapps\common\CONVRGENCE\MelonLoader\net6\MelonLoader.dll</HintPath>
       <Private>False</Private>

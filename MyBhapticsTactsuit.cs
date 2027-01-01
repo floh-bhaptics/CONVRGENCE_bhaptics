@@ -37,6 +37,7 @@ namespace MyBhapticsTactsuit
             suitDisabled = res != 0;
             LOG("Starting HeartBeat and NeckTingle thread... " + res);
             Thread HeartBeatThread = new Thread(HeartBeatFunc);
+            HeartBeatThread.IsBackground = true;
             HeartBeatThread.Start();
         }
 
@@ -51,6 +52,47 @@ namespace MyBhapticsTactsuit
             BhapticsSDK2.Play(key.ToLower(), intensity, duration, 0f, 0f);
         }
 
+        private class RepeatInfo
+        {
+            public DateTime last = DateTime.MinValue;
+            public int suppressed = 0;
+            public bool logged = false;
+        }
+        private readonly Dictionary<string, RepeatInfo> repeats = new Dictionary<string, RepeatInfo>();
+
+        private RepeatInfo GetRepeatInfo(string id)
+        {
+            if (!repeats.TryGetValue(id, out var info)) { info = new RepeatInfo(); repeats[id] = info; }
+            return info;
+        }
+
+        // For things that go on for a while: play again, but not more often than every "interval" seconds
+        public void PlaybackLimited(String key, float interval)
+        {
+            var info = GetRepeatInfo(key);
+            DateTime now = DateTime.UtcNow;
+            if ((now - info.last).TotalSeconds < interval) return;
+            info.last = now;
+            PlaybackHaptics(key);
+        }
+
+        // For single events: play once, then stay quiet until "source" has not called for "pause" seconds.
+        // If the game gets stuck calling something every frame, this can't keep the vest vibrating.
+        public void PlaybackDebounced(String key, String source, float pause)
+        {
+            var info = GetRepeatInfo(source);
+            DateTime now = DateTime.UtcNow;
+            bool repeated = (now - info.last).TotalSeconds < pause;
+            info.last = now;
+            if (!repeated) { info.suppressed = 0; PlaybackHaptics(key); return; }
+            info.suppressed++;
+            if ((info.suppressed >= 50) && (!info.logged))
+            {
+                info.logged = true;
+                LOG("Suppressed repeating effect " + key + " from: " + source);
+            }
+        }
+
         public void PlayBackHit(String key, float xzAngle, float yShift)
         {
             // two parameters can be given to the pattern to move it on the vest:
@@ -59,7 +101,7 @@ namespace MyBhapticsTactsuit
             BhapticsSDK2.Play(key.ToLower(), 1f, 1f, xzAngle, yShift);
         }
 
-        public void GunRecoil(bool isRightHand, float intensity = 1.0f, bool twoHanded = false )
+        public void GunRecoil(bool isRightHand, float intensity = 1.0f, bool twoHanded = false)
         {
             float duration = 1.0f;
             string postfix = "_L";
