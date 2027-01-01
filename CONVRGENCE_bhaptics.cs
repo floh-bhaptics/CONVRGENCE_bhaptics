@@ -107,16 +107,97 @@ namespace CONVRGENCE_bhaptics
 
         #endregion
 
+        #region Damage
+
+        private static Vector3 attackerPosition;
+        private static DateTime attackTime = DateTime.MinValue;
+
+        private static void RememberAttacker(Transform attacker)
+        {
+            attackerPosition = attacker.position;
+            attackTime = DateTime.UtcNow;
+        }
+
+        private static float GetHitAngle(Transform head, Vector3 attacker)
+        {
+            // bhaptics patterns start in the front, then rotate to the left. 0 is front, 90 is left, 270 is right.
+            // Unity's y-rotation goes the other way (90 is right).
+            Vector3 direction = attacker - head.position;
+            float attackerYaw = (float)(Math.Atan2(direction.x, direction.z) * 180.0 / Math.PI);
+            float angle = (head.eulerAngles.y - attackerYaw) % 360f;
+            if (angle < 0f) angle += 360f;
+            return angle;
+        }
+
+        private static void PlayImpact(PlayerBase hitPlayer)
+        {
+            // One hit can trigger more than one of the hooks below
+            if (!tactsuitVr.IsAllowed("Impact", 0.1f)) return;
+            // No attacker: bleeding, gas, falling, ...
+            bool hasAttacker = (DateTime.UtcNow - attackTime).TotalSeconds < 0.1;
+            if (!hasAttacker || (hitPlayer.CentralEyeCamera == null))
+            {
+                tactsuitVr.PlaybackHaptics("Impact");
+                return;
+            }
+            float angle = GetHitAngle(hitPlayer.CentralEyeCamera.transform, attackerPosition);
+            //tactsuitVr.LOG("Hit angle: " + angle);
+            tactsuitVr.PlayBackHit("Impact", angle, 0f);
+        }
+
+        // Melee and projectiles. This runs right before the player takes the damage.
+        [HarmonyPatch(typeof(EmeraldAIPlayerDamage), "SendPlayerDamage")]
+        public class bhaptics_EnemyAttack
+        {
+            [HarmonyPrefix]
+            public static void Prefix(EmeraldAISystem EmeraldComponent)
+            {
+                if (EmeraldComponent == null) return;
+                RememberAttacker(EmeraldComponent.transform);
+            }
+        }
+
+        [HarmonyPatch(typeof(SniperAI), "Fire")]
+        public class bhaptics_SniperAttack
+        {
+            [HarmonyPrefix]
+            public static void Prefix(SniperAI __instance)
+            {
+                RememberAttacker(__instance.transform);
+            }
+        }
+
         [HarmonyPatch(typeof(PlayerBase), "DamageTake")]
         public class bhaptics_TakeDamage
         {
             [HarmonyPostfix]
-            public static void Postfix()
+            public static void Postfix(PlayerBase __instance)
             {
-                tactsuitVr.PlaybackHaptics("Impact");
+                PlayImpact(__instance);
             }
         }
 
+        [HarmonyPatch(typeof(PlayerBase), "takeDamage")]
+        public class bhaptics_Damage1
+        {
+            [HarmonyPostfix]
+            public static void Postfix(PlayerBase __instance)
+            {
+                PlayImpact(__instance);
+            }
+        }
+
+        [HarmonyPatch(typeof(PlayerBase), "takeDamage2")]
+        public class bhaptics_Damage2
+        {
+            [HarmonyPostfix]
+            public static void Postfix(PlayerBase __instance)
+            {
+                PlayImpact(__instance);
+            }
+        }
+
+        #endregion
 
         [HarmonyPatch(typeof(PlayerBase), "Healing")]
         public class bhaptics_Healing
@@ -260,81 +341,6 @@ namespace CONVRGENCE_bhaptics
             }
         }
 
-
-        private static KeyValuePair<float, float> getAngleAndShift(Vector3 playerPosition, Vector3 hit, Quaternion playerRotation)
-        {
-            // bhaptics pattern starts in the front, then rotates to the left. 0° is front, 90° is left, 270° is right.
-            // y is "up", z is "forward" in local coordinates
-            Vector3 patternOrigin = new Vector3(0f, 0f, 1f);
-            Vector3 hitPosition = hit - playerPosition;
-            Quaternion myPlayerRotation = playerRotation;
-            Vector3 playerDir = myPlayerRotation.eulerAngles;
-            // get rid of the up/down component to analyze xz-rotation
-            Vector3 flattenedHit = new Vector3(hitPosition.x, 0f, hitPosition.z);
-
-            // get angle. .Net < 4.0 does not have a "SignedAngle" function...
-            float hitAngle = Vector3.Angle(flattenedHit, patternOrigin);
-            // check if cross product points up or down, to make signed angle myself
-            Vector3 crossProduct = Vector3.Cross(flattenedHit, patternOrigin);
-            if (crossProduct.y > 0f) { hitAngle *= -1f; }
-            // relative to player direction
-            float myRotation = hitAngle - playerDir.y;
-            // switch directions (bhaptics angles are in mathematically negative direction)
-            myRotation *= -1f;
-            // convert signed angle into [0, 360] rotation
-            if (myRotation < 0f) { myRotation = 360f + myRotation; }
-
-
-            // up/down shift is in y-direction
-            // in Shadow Legend, the torso Transform has y=0 at the neck,
-            // and the torso ends at roughly -0.5 (that's in meters)
-            // so cap the shift to [-0.5, 0]...
-            float hitShift = hitPosition.y;
-            //tactsuitVr.LOG("HitShift: " + hitShift);
-            float upperBound = 0.5f;
-            float lowerBound = -0.5f;
-            if (hitShift > upperBound) { hitShift = 0.5f; }
-            else if (hitShift < lowerBound) { hitShift = -0.5f; }
-            // ...and then spread/shift it to [-0.5, 0.5]
-            else { hitShift = (hitShift - lowerBound) / (upperBound - lowerBound) - 0.5f; }
-
-            //tactsuitVr.LOG("Relative x-z-position: " + relativeHitDir.x.ToString() + " "  + relativeHitDir.z.ToString());
-            //tactsuitVr.LOG("HitAngle: " + hitAngle.ToString());
-            //tactsuitVr.LOG("HitShift: " + hitShift.ToString());
-
-            // No tuple returns available in .NET < 4.0, so this is the easiest quickfix
-            return new KeyValuePair<float, float>(myRotation, hitShift);
-        }
-
-
-        [HarmonyPatch(typeof(PlayerBase), "takeDamage")]
-        public class bhaptics_Damage1
-        {
-            [HarmonyPostfix]
-            public static void Postfix(PlayerBase __instance)
-            {
-                Vector3 hitPosition = __instance.MobileBlood.transform.position;
-                Vector3 playerPosition = __instance.Player.transform.position;
-                Quaternion playerRotation = __instance.Player.transform.rotation;
-                var angleShift = getAngleAndShift(playerPosition, hitPosition, playerRotation);
-                tactsuitVr.PlayBackHit("Impact", angleShift.Key, angleShift.Value);
-            }
-        }
-
-
-        [HarmonyPatch(typeof(PlayerBase), "takeDamage2")]
-        public class bhaptics_Damage2
-        {
-            [HarmonyPostfix]
-            public static void Postfix(PlayerBase __instance)
-            {
-                Vector3 hitPosition = __instance.MobileBlood.transform.position;
-                Vector3 playerPosition = __instance.Player.transform.position;
-                Quaternion playerRotation = __instance.Player.transform.rotation;
-                var angleShift = getAngleAndShift(playerPosition, hitPosition, playerRotation);
-                tactsuitVr.PlayBackHit("Impact", angleShift.Key, angleShift.Value);
-            }
-        }
 
         [HarmonyPatch(typeof(BackpackAutoSorting), "SnapLoot")]
         public class bhaptics_SnapLoot

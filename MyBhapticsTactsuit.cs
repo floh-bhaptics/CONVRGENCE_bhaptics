@@ -69,11 +69,17 @@ namespace MyBhapticsTactsuit
         // For things that go on for a while: play again, but not more often than every "interval" seconds
         public void PlaybackLimited(String key, float interval)
         {
-            var info = GetRepeatInfo(key);
+            if (IsAllowed(key, interval)) PlaybackHaptics(key);
+        }
+
+        // True at most once every "interval" seconds
+        public bool IsAllowed(String id, float interval)
+        {
+            var info = GetRepeatInfo(id);
             DateTime now = DateTime.UtcNow;
-            if ((now - info.last).TotalSeconds < interval) return;
+            if ((now - info.last).TotalSeconds < interval) return false;
             info.last = now;
-            PlaybackHaptics(key);
+            return true;
         }
 
         // For single events: play once, then stay quiet until "source" has not called for "pause" seconds.
